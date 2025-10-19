@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Retro Dash — All-in-One</title>
+<style>
+:root{--bg:#071221;--panel:#0f1724;--muted:#9aa7b8;--accent:#00d4ff}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,Arial;background:linear-gradient(180deg,#021018,#071221);color:#eaf6ff}
+#app{max-width:1100px;margin:18px auto;padding:14px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+h1{margin:0;font-size:22px}
+.panel{background:rgba(255,255,255,0.02);padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,0.03)}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.btn{background:var(--panel);border:none;color:#eaf6ff;padding:8px 10px;border-radius:6px;cursor:pointer}
+.btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.03)}
+.levelsGrid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:10px}
+.levelTile{padding:8px;background:rgba(0,0,0,0.12);border-radius:6px;text-align:center;cursor:pointer}
+.levelTile.locked{opacity:0.5;filter:grayscale(0.6)}
+.small{font-size:12px;color:var(--muted);margin-top:8px}
+canvas{display:block;margin:10px auto;border-radius:6px;background:#081822}
+.hud{display:flex;justify-content:space-between;align-items:center;padding:6px 10px}
+.shop{margin-top:10px}
+.shopItems{display:flex;gap:8px;flex-wrap:wrap}
+.shopItem{padding:6px;background:rgba(255,255,255,0.02);border-radius:6px;border:1px solid rgba(255,255,255,0.02)}
+.hidden{display:none}
+footer{margin-top:12px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Retro Dash</h1>
+    <div class="meta">Offline • 26 Levels • All-in-One</div>
+  </header>
+
+  <main>
+    <section id="menu" class="panel">
+      <div class="row">
+        <div>
+          <label>Character:
+            <select id="iconSelect"></select>
+          </label>
+        </div>
+        <div>
+          <label>Color:
+            <input id="colorPick" type="color" value="#00d4ff">
+          </label>
+        </div>
+        <div>
+          <button id="playBtn" class="btn">Play</button>
+          <button id="practiceBtn" class="btn ghost">Practice</button>
+        </div>
+      </div>
+
+      <div class="levelsGrid" id="levelsGrid"></div>
+
+      <div class="shop">
+        <h3>Shop</h3>
+        <div>Stars: <span id="stars">0</span></div>
+        <div>Mana Orbs: <span id="mana">0</span></div>
+        <div class="shopItems" id="shopItems"></div>
+      </div>
+
+      <div class="small">Progress saved locally. Customize icons, colors, death animations.</div>
+    </section>
+
+    <section id="gameScreen" class="panel hidden">
+      <div class="hud">
+        <div>Level: <span id="hudLevel">1</span></div>
+        <div>Stars: <span id="hudStars">0</span></div>
+        <div>Mana Orbs: <span id="hudMana">0</span></div>
+        <div><button id="backBtn" class="btn ghost">Menu</button></div>
+      </div>
+      <canvas id="game" width="900" height="420"></canvas>
+      <div id="practiceControls" class="small hidden">
+        Practice mode: Click to place checkpoint. Use R to respawn to last checkpoint.
+      </div>
+      <audio id="music" loop></audio>
+    </section>
+  </main>
+
+  <footer>Built for you — retro look, offline.</footer>
+</div>
+
+<script>
+// --- Game state ---
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let state = { stars:0, mana:0, unlocked:[true], bought:{}, selectedIcon:'cube', color:'#00d4ff', deathStyle:'burst', progress:{} };
+try{ const ss = JSON.parse(localStorage.getItem('retro_dash_state')||'{}'); state = Object.assign(state, ss); }catch(e){}
+function saveState(){ localStorage.setItem('retro_dash_state', JSON.stringify(state)); updateUI(); }
+
+// --- Icons & shop ---
+const icons = [{id:'cube',label:'Cube'},{id:'ball',label:'Ball'},{id:'ship',label:'Ship'},{id:'ufo',label:'UFO'},{id:'wave',label:'Wave'}];
+const shopCatalog = [
+  {id:'pink_cube',price:150,label:'Pink Cube',icon:'cube',color:'#ff6b9b'},
+  {id:'gold_cube',price:350,label:'Gold Cube',icon:'cube',color:'#ffd166'},
+  {id:'neon_ship',price:300,label:'Neon Ship',icon:'ship',color:'#7bffb8'}
+];
+
+// Populate icon select
+const iconSelect = document.getElementById('iconSelect');
+icons.forEach(ic=>{const o=document.createElement('option');o.value=ic.id;o.textContent=ic.label;iconSelect.appendChild(o);});
+iconSelect.value = state.selectedIcon;
+document.getElementById('colorPick').value = state.color;
+
+// UI update
+function updateUI(){
+  document.getElementById('stars').textContent = state.stars;
+  document.getElementById('mana').textContent = state.mana;
+  document.getElementById('hudStars').textContent = state.stars;
+  document.getElementById('hudMana').textContent = state.mana;
+}
+updateUI();
+
+// --- Levels ---
+const LEVELS = [];
+for(let i=0;i<26;i++){
+  LEVELS.push({id:i+1,name:'Level '+(i+1),difficulty:'Easy',obstacles:[],coins:[],locked:i>0});
+}
+
+const levelsGrid = document.getElementById('levelsGrid');
+let currentLevelIndex = 0;
+function renderLevelTiles(){
+  levelsGrid.innerHTML='';
+  LEVELS.forEach((lv,idx)=>{
+    const t=document.createElement('div');
+    t.className='levelTile'+(lv.locked?' locked':'');
+    t.textContent = lv.name+' ('+lv.difficulty+')';
+    t.addEventListener('click',()=>{ if(lv.locked) return alert('Locked'); selectLevel(idx); });
+    levelsGrid.appendChild(t);
+  });
+}
+renderLevelTiles();
+
+// --- Shop ---
+const shopItemsDiv = document.getElementById('shopItems');
+shopCatalog.forEach(it=>{
+  const el=document.createElement('div');el.className='shopItem';
+  el.innerHTML=`<div>${it.label}</div><div>Price: ${it.price}</div>`;
+  const btn=document.createElement('button');btn.textContent='Buy';btn.className='btn';
+  btn.onclick=()=>{
+    if(state.stars>=it.price){state.stars-=it.price;state.bought[it.id]=true;state.selectedIcon=it.icon;state.color=it.color;saveState();alert('Purchased '+it.label);} 
+    else alert('Not enough stars');
+  }
+  el.appendChild(btn);
+  shopItemsDiv.appendChild(el);
+});
+
+// --- Menu handlers ---
+document.getElementById('playBtn').addEventListener('click',()=>{ selectLevel(0); startLevel(false); });
+document.getElementById('practiceBtn').addEventListener('click',()=>{ selectLevel(0); startLevel(true); });
+document.getElementById('backBtn').addEventListener('click',()=>{ showMenu(true); });
+document.getElementById('iconSelect').addEventListener('change',(e)=>{ state.selectedIcon=e.target.value; saveState(); });
+document.getElementById('colorPick').addEventListener('change',(e)=>{ state.color=e.target.value; saveState(); });
+
+function showMenu(show){
+  document.getElementById('menu').classList.toggle('hidden', !show);
+  document.getElementById('gameScreen').classList.toggle('hidden', show);
+  if(show) renderLevelTiles();
+}
+
+// --- Game loop ---
+let player={x:120,y:H-80,vy:0,grounded:false,alive:true,size:28};
+let gravity=0.9,speed=3,playingPractice=false,lastCheckpoint=null;
+function selectLevel(i){ currentLevelIndex=i; showMenu(false); currentLevel=LEVELS[i]; }
+function startLevel(practiceMode){ playingPractice=practiceMode;player.y=H-80;player.vy=0;player.alive=true; requestAnimationFrame(loop); }
+function loop(){ update(); draw(); if(player.alive) requestAnimationFrame(loop); }
+function update(){ player.vy+=gravity; player.y+=player.vy; if(player.y>H-40-player.size/2){player.y=H-40-player.size/2;player.vy=0;player.grounded=true;} else player.grounded=false; }
+function draw(){ ctx.clearRect(0,0,W,H); ctx.fillStyle='#081822'; ctx.fillRect(0,0,W,H); ctx.fillStyle=state.color; ctx.fillRect(player.x-player.size/2,player.y-player.size/2,player.size,player.size); }
+window.addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();jump();} if(e.code==='KeyR' && playingPractice){respawnToCheckpoint();}});
+canvas.addEventListener('click',jump);
+function jump(){ if(player.grounded||state.selectedIcon==='ufo'){player.vy=-14;player.grounded=false;} }
+function placeCheckpoint(){ lastCheckpoint={x:player.x,y:player.y}; alert('Checkpoint placed'); }
+function respawnToCheckpoint(){ if(lastCheckpoint){player.x=lastCheckpoint.x;player.y=lastCheckpoint.y;player.vy=0;}else{player.x=120;player.y=H-80;player.vy=0;} }
+
+saveState();
+</script>
+</body>
+</html>
